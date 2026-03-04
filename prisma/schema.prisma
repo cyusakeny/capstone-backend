@@ -1,0 +1,137 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  SUPERVISOR
+  OFFICER
+}
+
+enum Status {
+  SUBMITTED
+  ACCEPTED
+  REJECTED
+  UNDER_REVIEW
+  ASSIGNED
+}
+
+enum IntelligencePriority {
+  ROUTINE
+  URGENT
+  HIGH
+}
+
+model Officer {
+  id           String        @id @default(uuid())
+  name         String
+  email        String        @unique
+  password     String
+  badge_number String        @unique
+  department   String
+  rank         String
+  role         Role          @default(OFFICER)
+  created_at   DateTime      @default(now())
+  updated_at   DateTime      @updatedAt
+  reports      CrimeReport[]
+}
+
+model User {
+  id          String   @id @default(uuid())
+  name        String
+  email       String   @unique
+  password    String
+  nid         String   @unique
+  dateOfBirth DateTime
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+}
+
+model CrimeReport {
+  id                  String               @id @default(uuid())
+  referenceNumber     String               @unique
+  reporterHash        String
+  reporterName        String?
+  reporterPhone       String?
+  reporterEmail       String?
+  category            String               @default("General")
+  assigned_officer_id String?
+  assigned_officer    Officer?             @relation(fields: [assigned_officer_id], references: [id])
+  title               String
+  description         String               @db.Text
+  location            String
+  latitude            String
+  longitude           String
+  incident_date       DateTime
+  incident_time       String
+  status              Status               @default(SUBMITTED)
+  investigativeNotes  String?              @db.Text
+  created_at          DateTime             @default(now())
+  updated_at          DateTime             @updatedAt
+  evidence            Evidence[]
+  intelligenceReports IntelligenceReport[]
+}
+
+model File {
+  id           String    @id @default(uuid())
+  filename     String
+  originalName String
+  mimeType     String
+  size         Int
+  path         String
+  created_at   DateTime  @default(now())
+  updated_at   DateTime  @updatedAt
+  evidence     Evidence?
+}
+
+model Evidence {
+  id          String      @id @default(uuid())
+  reportId    String
+  report      CrimeReport @relation(fields: [reportId], references: [id])
+  fileId      String      @unique
+  file        File        @relation(fields: [fileId], references: [id])
+  description String?     @db.Text
+  created_at  DateTime    @default(now())
+  updated_at  DateTime    @updatedAt
+}
+
+model AccessLog {
+  id              String   @id @default(uuid())
+  referenceNumber String   @unique // log-XXXX
+  eventType       String
+  description     String   @db.Text
+  userId          String
+  reportId        String?
+  timestamp       DateTime @default(now())
+
+  @@index([userId])
+  @@index([reportId])
+}
+
+model IntelligenceReport {
+  id                     String               @id @default(uuid())
+  reportId               String
+  report                 CrimeReport          @relation(fields: [reportId], references: [id])
+  description            String               @db.Text
+  title                  String
+  priority               IntelligencePriority @default(ROUTINE)
+  officerSubmittingId    String
+  officerSubmittingNames String?
+  officerReceivingId     String
+  officerReceivingNames  String?
+  created_at             DateTime             @default(now())
+  updated_at             DateTime             @updatedAt
+
+  @@index([reportId])
+}
