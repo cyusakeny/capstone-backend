@@ -6,7 +6,7 @@ export declare class BlockchainService implements OnModuleInit {
     private readonly logger;
     onModuleInit(): void;
     private getUserHash;
-    createUser(userId: string, nid: string, dob: string | Date, firstName?: string, lastName?: string): Promise<any>;
+    createUser(userId: string, nid: string, dob: string | Date, firstName?: string, lastName?: string, wait?: boolean): Promise<any>;
     getUser(nid: string, dob: string | Date): Promise<{
         userHash: any;
         userId: any;
@@ -23,8 +23,8 @@ export declare class BlockchainService implements OnModuleInit {
         registeredAt: string;
         exists: any;
     } | null>;
-    createReport(reportId: string, reporterHash: string, title: string, reportDataHash: string): Promise<any>;
-    updateReportStatus(reportId: string, newStatus: number): Promise<any>;
+    createReport(reportId: string, reporterHash: string, title: string, reportDataHash: string, wait?: boolean): Promise<any>;
+    updateReportStatus(reportId: string, newStatus: number, wait?: boolean): Promise<any>;
     getReport(reportId: string): Promise<{
         reportId: any;
         reporterHash: any;
@@ -37,7 +37,7 @@ export declare class BlockchainService implements OnModuleInit {
     } | null>;
     getReportsByReporter(reporterHash: string): Promise<any>;
     getReportsByTitle(title: string): Promise<any>;
-    createEvidence(evidenceId: string, reportId: string, fileHash: string, fileType: string): Promise<any>;
+    createEvidence(evidenceId: string, reportId: string, fileHash: string, fileType: string, wait?: boolean): Promise<any>;
     getEvidence(evidenceId: string): Promise<{
         evidenceId: any;
         reportId: any;
@@ -47,7 +47,9 @@ export declare class BlockchainService implements OnModuleInit {
         exists: any;
     } | null>;
     getEvidenceByReport(reportId: string): Promise<any>;
-    createAuditEntry(logId: string, reportId: string, actionType: number, userId: string, detailsHash: string): Promise<any>;
+    createAuditEntry(logId: string, reportId: string, actionType: number, userId: string, detailsHash: string, wait?: boolean): Promise<any>;
+    private ensureReportExists;
+    private handleTransaction;
     getAuditEntry(logId: string): Promise<{
         logId: any;
         reportId: any;

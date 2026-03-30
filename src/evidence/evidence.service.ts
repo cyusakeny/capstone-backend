@@ -42,22 +42,7 @@ export class EvidenceService {
             },
         });
 
-        // Register evidence on blockchain
-        try {
-            // Read file content and compute hash
-            const fileBuffer = fs.readFileSync(file.path);
-            const fileHash = crypto.createHash('sha256').update(fileBuffer).digest('hex');
-
-            await this.blockchainService.createEvidence(
-                evidence.id,
-                evidence.reportId,
-                fileHash,
-                file.mimeType,
-            );
-        } catch (error) {
-            console.error('Failed to add evidence on blockchain:', error);
-        }
-
+        // Create audit entry in DB
         const officerDisplay = user?.type === 'officer' ? await this.getOfficerDisplayName(user.userId) : `System (${user?.userId || 'unknown'})`;
 
         const accessLog = await this.accessLogsService.log({
@@ -67,21 +52,36 @@ export class EvidenceService {
             reportId: evidence.reportId,
         });
 
-        // Register audit on blockchain
-        try {
-            const details = `Added evidence ${evidence.id}`;
-            const detailsHash = crypto.createHash('sha256').update(details).digest('hex');
+        // Register evidence and audit on blockchain in the background
+        (async () => {
+            try {
+                // Read file content and compute hash
+                const fileBuffer = fs.readFileSync(file.path);
+                const fileHash = crypto.createHash('sha256').update(fileBuffer).digest('hex');
 
-            await this.blockchainService.createAuditEntry(
-                accessLog.referenceNumber,
-                evidence.reportId,
-                5, // EVIDENCE_ADD
-                user?.userId || 'system',
-                detailsHash
-            );
-        } catch (error) {
-            console.error('Failed to log audit on blockchain for evidence creation:', error);
-        }
+                // Wait for evidence creation to be mined because audit entry depends on its existence for the report
+                await this.blockchainService.createEvidence(
+                    evidence.id,
+                    evidence.reportId,
+                    fileHash,
+                    file.mimeType,
+                    true // wait for mining
+                );
+
+                const details = `Added evidence ${evidence.id}`;
+                const detailsHash = crypto.createHash('sha256').update(details).digest('hex');
+
+                await this.blockchainService.createAuditEntry(
+                    accessLog.referenceNumber,
+                    evidence.reportId,
+                    2, // EVIDENCE_ADDED
+                    user?.userId || 'system',
+                    detailsHash
+                );
+            } catch (error) {
+                console.error('Failed to add evidence or audit on blockchain:', error);
+            }
+        })();
 
         return evidence;
     }

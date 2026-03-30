@@ -81,14 +81,6 @@ let EvidenceService = class EvidenceService {
                 file: true,
             },
         });
-        try {
-            const fileBuffer = fs.readFileSync(file.path);
-            const fileHash = crypto.createHash('sha256').update(fileBuffer).digest('hex');
-            await this.blockchainService.createEvidence(evidence.id, evidence.reportId, fileHash, file.mimeType);
-        }
-        catch (error) {
-            console.error('Failed to add evidence on blockchain:', error);
-        }
         const officerDisplay = user?.type === 'officer' ? await this.getOfficerDisplayName(user.userId) : `System (${user?.userId || 'unknown'})`;
         const accessLog = await this.accessLogsService.log({
             eventType: 'EVIDENCE_CREATED',
@@ -96,14 +88,19 @@ let EvidenceService = class EvidenceService {
             userId: user?.userId || 'system',
             reportId: evidence.reportId,
         });
-        try {
-            const details = `Added evidence ${evidence.id}`;
-            const detailsHash = crypto.createHash('sha256').update(details).digest('hex');
-            await this.blockchainService.createAuditEntry(accessLog.referenceNumber, evidence.reportId, 5, user?.userId || 'system', detailsHash);
-        }
-        catch (error) {
-            console.error('Failed to log audit on blockchain for evidence creation:', error);
-        }
+        (async () => {
+            try {
+                const fileBuffer = fs.readFileSync(file.path);
+                const fileHash = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+                await this.blockchainService.createEvidence(evidence.id, evidence.reportId, fileHash, file.mimeType, true);
+                const details = `Added evidence ${evidence.id}`;
+                const detailsHash = crypto.createHash('sha256').update(details).digest('hex');
+                await this.blockchainService.createAuditEntry(accessLog.referenceNumber, evidence.reportId, 2, user?.userId || 'system', detailsHash);
+            }
+            catch (error) {
+                console.error('Failed to add evidence or audit on blockchain:', error);
+            }
+        })();
         return evidence;
     }
     async findAll() {

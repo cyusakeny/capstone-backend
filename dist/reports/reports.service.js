@@ -101,21 +101,25 @@ let ReportsService = class ReportsService {
         const report = await this.prisma.crimeReport.create({
             data,
         });
-        try {
-            const reportData = `${report.title}${report.description}${report.incident_time}`;
-            const reportDataHash = crypto.createHash('sha256').update(reportData).digest('hex');
-            await this.blockchainService.createReport(report.id, reporterHash, report.title, reportDataHash);
-            const accessLog = await this.accessLogsService.log({
-                eventType: 'REPORT_CREATED',
-                description: `Report ${report.referenceNumber} created by ${user?.userId || 'unknown'}`,
-                userId: user?.userId || 'system',
-                reportId: report.id,
-            });
-            await this.blockchainService.createAuditEntry(accessLog.referenceNumber, report.id, 0, user?.userId || 'system', reportDataHash);
-        }
-        catch (error) {
-            console.error('Failed to register report or audit on blockchain:', error);
-        }
+        const accessLog = await this.accessLogsService.log({
+            eventType: 'REPORT_CREATED',
+            description: `Report ${report.referenceNumber} created by ${user?.userId || 'unknown'}`,
+            userId: user?.userId || 'system',
+            reportId: report.id,
+        });
+        (async () => {
+            try {
+                const reportData = `${report.title}${report.description}${report.incident_time}`;
+                const reportDataHash = crypto.createHash('sha256').update(reportData).digest('hex');
+                await this.blockchainService.createReport(report.id, reporterHash, report.title, reportDataHash, true);
+                if (accessLog) {
+                    await this.blockchainService.createAuditEntry(accessLog.referenceNumber, report.id, 0, user?.userId || 'system', reportDataHash);
+                }
+            }
+            catch (error) {
+                console.error('Failed to register report or audit on blockchain:', error);
+            }
+        })();
         return report;
     }
     async findAll(user) {
@@ -173,34 +177,36 @@ let ReportsService = class ReportsService {
             userId: user?.userId || 'system',
             reportId: id,
         });
-        try {
-            let actionType = 1;
-            let details = `Updated report ${id}`;
-            if (data.status) {
-                let blockchainStatus = 0;
-                const statusStr = data.status.toString();
-                if (statusStr === 'ACCEPTED') {
-                    blockchainStatus = 1;
+        (async () => {
+            try {
+                let actionType = 1;
+                let details = `Updated report ${id}`;
+                if (data.status) {
+                    let blockchainStatus = 0;
+                    const statusStr = data.status.toString();
+                    if (statusStr === 'ACCEPTED') {
+                        blockchainStatus = 1;
+                    }
+                    else if (statusStr === 'REJECTED') {
+                        blockchainStatus = 2;
+                    }
+                    else if (statusStr === 'UNDER_REVIEW') {
+                        blockchainStatus = 3;
+                    }
+                    else if (statusStr === 'ASSIGNED') {
+                        blockchainStatus = 4;
+                    }
+                    await this.blockchainService.updateReportStatus(report.id, blockchainStatus, true);
+                    actionType = 1;
+                    details = `Status changed to ${statusStr}`;
                 }
-                else if (statusStr === 'REJECTED') {
-                    blockchainStatus = 2;
-                }
-                else if (statusStr === 'UNDER_REVIEW') {
-                    blockchainStatus = 3;
-                }
-                else if (statusStr === 'ASSIGNED') {
-                    blockchainStatus = 4;
-                }
-                await this.blockchainService.updateReportStatus(report.id, blockchainStatus);
-                actionType = 3;
-                details = `Status changed to ${statusStr}`;
+                const detailsHash = crypto.createHash('sha256').update(details).digest('hex');
+                await this.blockchainService.createAuditEntry(accessLog.referenceNumber, report.id, actionType, user?.userId || 'system', detailsHash);
             }
-            const detailsHash = crypto.createHash('sha256').update(details).digest('hex');
-            await this.blockchainService.createAuditEntry(accessLog.referenceNumber, report.id, actionType, user?.userId || 'system', detailsHash);
-        }
-        catch (error) {
-            console.error('Failed to update report status or audit on blockchain:', error);
-        }
+            catch (error) {
+                console.error('Failed to update report status or audit on blockchain:', error);
+            }
+        })();
         return report;
     }
     async assignOfficer(id, officerId, user) {
@@ -223,15 +229,17 @@ let ReportsService = class ReportsService {
             userId: user?.userId || officerId,
             reportId: id,
         });
-        try {
-            await this.blockchainService.updateReportStatus(updatedReport.id, 4);
-            const details = `Assigned to ${assignedOfficerDisplay}`;
-            const detailsHash = crypto.createHash('sha256').update(details).digest('hex');
-            await this.blockchainService.createAuditEntry(accessLog.referenceNumber, updatedReport.id, 3, user?.userId || 'system', detailsHash);
-        }
-        catch (error) {
-            console.error('Failed to update report status or audit on blockchain during assignment:', error);
-        }
+        (async () => {
+            try {
+                await this.blockchainService.updateReportStatus(updatedReport.id, 4, true);
+                const details = `Assigned to ${assignedOfficerDisplay}`;
+                const detailsHash = crypto.createHash('sha256').update(details).digest('hex');
+                await this.blockchainService.createAuditEntry(accessLog.referenceNumber, updatedReport.id, 1, user?.userId || 'system', detailsHash);
+            }
+            catch (error) {
+                console.error('Failed to update report status or audit on blockchain during assignment:', error);
+            }
+        })();
         return updatedReport;
     }
     async updateInvestigativeNotes(id, notes, user) {
@@ -248,14 +256,16 @@ let ReportsService = class ReportsService {
             userId: user?.userId || 'system',
             reportId: id,
         });
-        try {
-            const details = `Updated investigative notes`;
-            const detailsHash = crypto.createHash('sha256').update(details).digest('hex');
-            await this.blockchainService.createAuditEntry(accessLog.referenceNumber, id, 1, user?.userId || 'system', detailsHash);
-        }
-        catch (error) {
-            console.error('Failed to log audit on blockchain for notes update:', error);
-        }
+        (async () => {
+            try {
+                const details = `Updated investigative notes`;
+                const detailsHash = crypto.createHash('sha256').update(details).digest('hex');
+                await this.blockchainService.createAuditEntry(accessLog.referenceNumber, id, 1, user?.userId || 'system', detailsHash);
+            }
+            catch (error) {
+                console.error('Failed to log audit on blockchain for notes update:', error);
+            }
+        })();
         return report;
     }
     async updateStatus(id, status, user) {
@@ -272,14 +282,14 @@ let ReportsService = class ReportsService {
             userId: user?.userId || 'system',
             reportId: id,
         });
-        try {
-            const details = `Removed report ${id}`;
-            const detailsHash = crypto.createHash('sha256').update(details).digest('hex');
-            await this.blockchainService.createAuditEntry(accessLog.referenceNumber, id, 2, user?.userId || 'system', detailsHash);
-        }
-        catch (error) {
-            console.error('Failed to log audit on blockchain for report removal:', error);
-        }
+        (async () => {
+            try {
+                const details = `Removed report ${id}`;
+            }
+            catch (error) {
+                console.error('Failed to log audit in DB for report removal:', error);
+            }
+        })();
         return report;
     }
     async getOfficerDisplayName(userId) {

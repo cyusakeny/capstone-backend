@@ -76,20 +76,22 @@ let BlockchainService = BlockchainService_1 = class BlockchainService {
         const combined = `${nid}${dateStr}`;
         return crypto.createHash('sha256').update(combined).digest('hex');
     }
-    async createUser(userId, nid, dob, firstName = '', lastName = '') {
+    async createUser(userId, nid, dob, firstName = '', lastName = '', wait = false) {
         if (!this.crimeReportingContract)
             return;
         try {
             const userHashHex = this.getUserHash(nid, dob);
             const userHash = userHashHex.startsWith('0x') ? userHashHex : `0x${userHashHex}`;
-            this.logger.log(`Creating user ${userId} on-chain with hash ${userHash}...`);
+            this.logger.log(`Submitting createUser for ${userId} (hash: ${userHash}, wait: ${wait})...`);
             const tx = await this.crimeReportingContract.createUser(userHash, userId, firstName, lastName);
-            await tx.wait();
-            this.logger.log(`User ${userId} created on-chain`);
+            const confirmationPromise = this.handleTransaction(tx, `User ${userId} creation`);
+            if (wait) {
+                await confirmationPromise;
+            }
             return tx.hash;
         }
         catch (error) {
-            this.logger.error(`Error creating user ${userId} on-chain:`, error);
+            this.logger.error(`Error submitting createUser for ${userId}:`, error);
             throw error;
         }
     }
@@ -108,35 +110,41 @@ let BlockchainService = BlockchainService_1 = class BlockchainService {
         const rawUser = await this.crimeReportingContract.getUser(formattedHash);
         return this.formatUser(rawUser);
     }
-    async createReport(reportId, reporterHash, title, reportDataHash) {
+    async createReport(reportId, reporterHash, title, reportDataHash, wait = false) {
         if (!this.crimeReportingContract)
             return;
         try {
             const formattedReporterHash = reporterHash.startsWith('0x') ? reporterHash : `0x${reporterHash}`;
             const formattedReportDataHash = reportDataHash.startsWith('0x') ? reportDataHash : ethers_1.ethers.keccak256(ethers_1.ethers.toUtf8Bytes(reportDataHash));
-            this.logger.log(`Creating report ${reportId} on-chain for reporter ${reporterHash}...`);
+            this.logger.log(`Submitting createReport for ${reportId} (wait: ${wait})...`);
             const tx = await this.crimeReportingContract.createReport(reportId, formattedReporterHash, title, formattedReportDataHash);
-            await tx.wait();
-            this.logger.log(`Report ${reportId} created on-chain`);
+            const confirmationPromise = this.handleTransaction(tx, `Report ${reportId} creation`);
+            if (wait) {
+                await confirmationPromise;
+            }
             return tx.hash;
         }
         catch (error) {
-            this.logger.error(`Error creating report ${reportId} on-chain:`, error);
+            this.logger.error(`Error submitting createReport for ${reportId}:`, error);
             throw error;
         }
     }
-    async updateReportStatus(reportId, newStatus) {
+    async updateReportStatus(reportId, newStatus, wait = false) {
         if (!this.crimeReportingContract)
             return;
         try {
-            this.logger.log(`Updating report ${reportId} status to ${newStatus} on-chain...`);
+            this.logger.log(`Ensuring report ${reportId} exists on-chain before update...`);
+            await this.ensureReportExists(reportId);
+            this.logger.log(`Submitting updateReportStatus for ${reportId} to ${newStatus} (wait: ${wait})...`);
             const tx = await this.crimeReportingContract.updateReportStatus(reportId, newStatus);
-            await tx.wait();
-            this.logger.log(`Report ${reportId} status updated on-chain`);
+            const confirmationPromise = this.handleTransaction(tx, `Report ${reportId} status update`);
+            if (wait) {
+                await confirmationPromise;
+            }
             return tx.hash;
         }
         catch (error) {
-            this.logger.error(`Error updating report ${reportId} status on-chain:`, error);
+            this.logger.error(`Error submitting updateReportStatus for ${reportId}:`, error);
             throw error;
         }
     }
@@ -164,19 +172,23 @@ let BlockchainService = BlockchainService_1 = class BlockchainService {
         const rawReports = await this.crimeReportingContract.getReportsByTitle(title);
         return rawReports.map(r => this.formatReport(r));
     }
-    async createEvidence(evidenceId, reportId, fileHash, fileType) {
+    async createEvidence(evidenceId, reportId, fileHash, fileType, wait = false) {
         if (!this.crimeReportingContract)
             return;
         try {
+            this.logger.log(`Ensuring report ${reportId} exists on-chain before adding evidence...`);
+            await this.ensureReportExists(reportId);
             const formattedFileHash = fileHash.startsWith('0x') ? fileHash : ethers_1.ethers.keccak256(ethers_1.ethers.toUtf8Bytes(fileHash));
-            this.logger.log(`Adding evidence ${evidenceId} to report ${reportId} on-chain...`);
+            this.logger.log(`Submitting createEvidence for ${evidenceId} (Report ${reportId}, wait: ${wait})...`);
             const tx = await this.crimeReportingContract.createEvidence(evidenceId, reportId, formattedFileHash, fileType);
-            await tx.wait();
-            this.logger.log(`Evidence ${evidenceId} added on-chain`);
+            const confirmationPromise = this.handleTransaction(tx, `Evidence ${evidenceId} creation`);
+            if (wait) {
+                await confirmationPromise;
+            }
             return tx.hash;
         }
         catch (error) {
-            this.logger.error(`Error adding evidence ${evidenceId} on-chain:`, error);
+            this.logger.error(`Error submitting createEvidence for ${evidenceId}:`, error);
             throw error;
         }
     }
@@ -197,20 +209,50 @@ let BlockchainService = BlockchainService_1 = class BlockchainService {
         const rawEvidenceList = await this.crimeReportingContract.getEvidenceByReport(reportId);
         return rawEvidenceList.map(e => this.formatEvidence(e));
     }
-    async createAuditEntry(logId, reportId, actionType, userId, detailsHash) {
+    async createAuditEntry(logId, reportId, actionType, userId, detailsHash, wait = false) {
         if (!this.crimeReportingContract)
             return;
         try {
+            this.logger.log(`Ensuring report ${reportId} exists on-chain before audit entry...`);
+            await this.ensureReportExists(reportId);
             const formattedDetailsHash = detailsHash.startsWith('0x') ? detailsHash : ethers_1.ethers.keccak256(ethers_1.ethers.toUtf8Bytes(detailsHash));
-            this.logger.log(`Creating audit entry ${logId} for report ${reportId} on-chain...`);
+            this.logger.log(`Submitting createAuditEntry for ${logId} (wait: ${wait})...`);
             const tx = await this.crimeReportingContract.createAuditEntry(logId, reportId, actionType, userId, formattedDetailsHash);
-            await tx.wait();
-            this.logger.log(`Audit entry ${logId} created on-chain`);
+            const confirmationPromise = this.handleTransaction(tx, `Audit entry ${logId}`);
+            if (wait) {
+                await confirmationPromise;
+            }
             return tx.hash;
         }
         catch (error) {
-            this.logger.error(`Error creating audit entry ${logId} on-chain:`, error);
+            this.logger.error(`Error submitting createAuditEntry for ${logId}:`, error);
             throw error;
+        }
+    }
+    async ensureReportExists(reportId, maxRetries = 30, intervalMs = 2000) {
+        for (let i = 0; i < maxRetries; i++) {
+            const report = await this.getReport(reportId);
+            if (report && report.exists) {
+                return true;
+            }
+            this.logger.log(`Report ${reportId} not found yet, retrying in ${intervalMs}ms... (attempt ${i + 1}/${maxRetries})`);
+            await new Promise(resolve => setTimeout(resolve, intervalMs));
+        }
+        throw new Error(`Report ${reportId} did not appear on blockchain after ${maxRetries} attempts.`);
+    }
+    async handleTransaction(tx, description) {
+        try {
+            this.logger.log(`Waiting for ${description} confirmation (tx: ${tx.hash})...`);
+            const receipt = await tx.wait();
+            if (receipt && receipt.status === 1) {
+                this.logger.log(`${description} confirmed on-chain (tx: ${tx.hash})`);
+            }
+            else {
+                this.logger.warn(`${description} failed on-chain or receipt not found (tx: ${tx.hash})`);
+            }
+        }
+        catch (error) {
+            this.logger.error(`Error waiting for ${description} confirmation:`, error);
         }
     }
     async getAuditEntry(logId) {
@@ -266,7 +308,7 @@ let BlockchainService = BlockchainService_1 = class BlockchainService {
     formatAuditEntry(raw) {
         if (!raw || !raw.exists)
             return null;
-        const actionMap = ['CREATE', 'UPDATE', 'DELETE', 'ASSIGN', 'STATUS_CHANGE', 'EVIDENCE_ADD'];
+        const actionMap = ['REPORT_CREATED', 'STATUS_UPDATED', 'EVIDENCE_ADDED', 'USER_REGISTERED'];
         return {
             logId: raw.logId,
             reportId: raw.reportId,

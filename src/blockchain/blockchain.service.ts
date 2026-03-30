@@ -38,20 +38,26 @@ export class BlockchainService implements OnModuleInit {
         return crypto.createHash('sha256').update(combined).digest('hex');
     }
 
-    async createUser(userId: string, nid: string, dob: string | Date, firstName: string = '', lastName: string = '') {
+    async createUser(userId: string, nid: string, dob: string | Date, firstName: string = '', lastName: string = '', wait: boolean = false) {
         if (!this.crimeReportingContract) return;
 
         try {
             const userHashHex = this.getUserHash(nid, dob);
             const userHash = userHashHex.startsWith('0x') ? userHashHex : `0x${userHashHex}`;
 
-            this.logger.log(`Creating user ${userId} on-chain with hash ${userHash}...`);
+            this.logger.log(`Submitting createUser for ${userId} (hash: ${userHash}, wait: ${wait})...`);
             const tx = await this.crimeReportingContract.createUser(userHash, userId, firstName, lastName);
-            await tx.wait();
-            this.logger.log(`User ${userId} created on-chain`);
+
+            // Handle confirmation in the background
+            const confirmationPromise = this.handleTransaction(tx, `User ${userId} creation`);
+
+            if (wait) {
+                await confirmationPromise;
+            }
+
             return tx.hash;
         } catch (error) {
-            this.logger.error(`Error creating user ${userId} on-chain:`, error);
+            this.logger.error(`Error submitting createUser for ${userId}:`, error);
             throw error;
         }
     }
@@ -73,36 +79,51 @@ export class BlockchainService implements OnModuleInit {
 
     // ================= REPORT =================
 
-    async createReport(reportId: string, reporterHash: string, title: string, reportDataHash: string) {
+    async createReport(reportId: string, reporterHash: string, title: string, reportDataHash: string, wait: boolean = false) {
         if (!this.crimeReportingContract) return;
 
         try {
             const formattedReporterHash = reporterHash.startsWith('0x') ? reporterHash : `0x${reporterHash}`;
-            // ethers.keccak256 already returns 0x prefixed string
             const formattedReportDataHash = reportDataHash.startsWith('0x') ? reportDataHash : ethers.keccak256(ethers.toUtf8Bytes(reportDataHash));
 
-            this.logger.log(`Creating report ${reportId} on-chain for reporter ${reporterHash}...`);
+            this.logger.log(`Submitting createReport for ${reportId} (wait: ${wait})...`);
             const tx = await this.crimeReportingContract.createReport(reportId, formattedReporterHash, title, formattedReportDataHash);
-            await tx.wait();
-            this.logger.log(`Report ${reportId} created on-chain`);
+
+            // Handle confirmation in the background
+            const confirmationPromise = this.handleTransaction(tx, `Report ${reportId} creation`);
+
+            if (wait) {
+                await confirmationPromise;
+            }
+
             return tx.hash;
         } catch (error) {
-            this.logger.error(`Error creating report ${reportId} on-chain:`, error);
+            this.logger.error(`Error submitting createReport for ${reportId}:`, error);
             throw error;
         }
     }
 
-    async updateReportStatus(reportId: string, newStatus: number) {
+    async updateReportStatus(reportId: string, newStatus: number, wait: boolean = false) {
         if (!this.crimeReportingContract) return;
 
         try {
-            this.logger.log(`Updating report ${reportId} status to ${newStatus} on-chain...`);
+            // Check if report exists on-chain, wait if not (polling)
+            this.logger.log(`Ensuring report ${reportId} exists on-chain before update...`);
+            await this.ensureReportExists(reportId);
+
+            this.logger.log(`Submitting updateReportStatus for ${reportId} to ${newStatus} (wait: ${wait})...`);
             const tx = await this.crimeReportingContract.updateReportStatus(reportId, newStatus);
-            await tx.wait();
-            this.logger.log(`Report ${reportId} status updated on-chain`);
+
+            // Handle confirmation in the background
+            const confirmationPromise = this.handleTransaction(tx, `Report ${reportId} status update`);
+
+            if (wait) {
+                await confirmationPromise;
+            }
+
             return tx.hash;
         } catch (error) {
-            this.logger.error(`Error updating report ${reportId} status on-chain:`, error);
+            this.logger.error(`Error submitting updateReportStatus for ${reportId}:`, error);
             throw error;
         }
     }
@@ -132,24 +153,34 @@ export class BlockchainService implements OnModuleInit {
 
     // ================= EVIDENCE =================
 
-    async createEvidence(evidenceId: string, reportId: string, fileHash: string, fileType: string) {
+    async createEvidence(evidenceId: string, reportId: string, fileHash: string, fileType: string, wait: boolean = false) {
         if (!this.crimeReportingContract) return;
 
         try {
+            // Check if report exists on-chain, wait if not (polling)
+            this.logger.log(`Ensuring report ${reportId} exists on-chain before adding evidence...`);
+            await this.ensureReportExists(reportId);
+
             const formattedFileHash = fileHash.startsWith('0x') ? fileHash : ethers.keccak256(ethers.toUtf8Bytes(fileHash));
 
-            this.logger.log(`Adding evidence ${evidenceId} to report ${reportId} on-chain...`);
+            this.logger.log(`Submitting createEvidence for ${evidenceId} (Report ${reportId}, wait: ${wait})...`);
             const tx = await this.crimeReportingContract.createEvidence(
                 evidenceId,
                 reportId,
                 formattedFileHash,
                 fileType
             );
-            await tx.wait();
-            this.logger.log(`Evidence ${evidenceId} added on-chain`);
+
+            // Handle confirmation in the background
+            const confirmationPromise = this.handleTransaction(tx, `Evidence ${evidenceId} creation`);
+
+            if (wait) {
+                await confirmationPromise;
+            }
+
             return tx.hash;
         } catch (error) {
-            this.logger.error(`Error adding evidence ${evidenceId} on-chain:`, error);
+            this.logger.error(`Error submitting createEvidence for ${evidenceId}:`, error);
             throw error;
         }
     }
@@ -172,13 +203,17 @@ export class BlockchainService implements OnModuleInit {
 
     // ================= AUDIT =================
 
-    async createAuditEntry(logId: string, reportId: string, actionType: number, userId: string, detailsHash: string) {
+    async createAuditEntry(logId: string, reportId: string, actionType: number, userId: string, detailsHash: string, wait: boolean = false) {
         if (!this.crimeReportingContract) return;
 
         try {
+            // Check if report exists on-chain, wait if not (polling)
+            this.logger.log(`Ensuring report ${reportId} exists on-chain before audit entry...`);
+            await this.ensureReportExists(reportId);
+
             const formattedDetailsHash = detailsHash.startsWith('0x') ? detailsHash : ethers.keccak256(ethers.toUtf8Bytes(detailsHash));
 
-            this.logger.log(`Creating audit entry ${logId} for report ${reportId} on-chain...`);
+            this.logger.log(`Submitting createAuditEntry for ${logId} (wait: ${wait})...`);
             const tx = await this.crimeReportingContract.createAuditEntry(
                 logId,
                 reportId,
@@ -186,12 +221,50 @@ export class BlockchainService implements OnModuleInit {
                 userId,
                 formattedDetailsHash
             );
-            await tx.wait();
-            this.logger.log(`Audit entry ${logId} created on-chain`);
+
+            // Handle confirmation in the background
+            const confirmationPromise = this.handleTransaction(tx, `Audit entry ${logId}`);
+
+            if (wait) {
+                await confirmationPromise;
+            }
+
             return tx.hash;
         } catch (error) {
-            this.logger.error(`Error creating audit entry ${logId} on-chain:`, error);
+            this.logger.error(`Error submitting createAuditEntry for ${logId}:`, error);
             throw error;
+        }
+    }
+
+    /**
+     * Polls the blockchain for report existence
+     */
+    private async ensureReportExists(reportId: string, maxRetries: number = 30, intervalMs: number = 2000): Promise<boolean> {
+        for (let i = 0; i < maxRetries; i++) {
+            const report = await this.getReport(reportId);
+            if (report && report.exists) {
+                return true;
+            }
+            this.logger.log(`Report ${reportId} not found yet, retrying in ${intervalMs}ms... (attempt ${i + 1}/${maxRetries})`);
+            await new Promise(resolve => setTimeout(resolve, intervalMs));
+        }
+        throw new Error(`Report ${reportId} did not appear on blockchain after ${maxRetries} attempts.`);
+    }
+
+    /**
+     * Helper to handle transaction confirmation in the background
+     */
+    private async handleTransaction(tx: ethers.ContractTransactionResponse, description: string) {
+        try {
+            this.logger.log(`Waiting for ${description} confirmation (tx: ${tx.hash})...`);
+            const receipt = await tx.wait();
+            if (receipt && receipt.status === 1) {
+                this.logger.log(`${description} confirmed on-chain (tx: ${tx.hash})`);
+            } else {
+                this.logger.warn(`${description} failed on-chain or receipt not found (tx: ${tx.hash})`);
+            }
+        } catch (error) {
+            this.logger.error(`Error waiting for ${description} confirmation:`, error);
         }
     }
 
@@ -248,7 +321,7 @@ export class BlockchainService implements OnModuleInit {
 
     private formatAuditEntry(raw: any) {
         if (!raw || !raw.exists) return null;
-        const actionMap = ['CREATE', 'UPDATE', 'DELETE', 'ASSIGN', 'STATUS_CHANGE', 'EVIDENCE_ADD'];
+        const actionMap = ['REPORT_CREATED', 'STATUS_UPDATED', 'EVIDENCE_ADDED', 'USER_REGISTERED'];
         return {
             logId: raw.logId,
             reportId: raw.reportId,
